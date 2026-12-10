@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Air Hockey</title>
+<style>
+:root{--papaya:#FF8000;--black:#0b0b0d;--carbon:#16161a;--blue:#47C7FC;--red:#EB001B;--yellow:#F79E1B;--white:#f4f4f4}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--black);color:var(--white);font-family:"Segoe UI",Arial,Helvetica,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:8px}
+header{width:min(96vw,1000px);display:flex;align-items:center;justify-content:space-between;border-bottom:3px solid var(--papaya);padding-bottom:6px}
+.brand{font-weight:900;font-style:italic;text-transform:uppercase;letter-spacing:.06em;font-size:clamp(11px,2vw,16px)}
+.brand b{color:var(--papaya)}
+.score{font-weight:900;font-style:italic;font-size:clamp(18px,4vw,30px);letter-spacing:.05em}
+.score .a{color:var(--papaya)}.score .b{color:var(--blue)}
+#wrap{position:relative;width:min(96vw,1000px);aspect-ratio:1000/560}
+canvas{width:100%;height:100%;display:block;border-radius:18px;border:4px solid var(--papaya);box-shadow:0 0 30px rgba(255,128,0,.35);touch-action:none;cursor:none;background:var(--carbon)}
+#ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(8,8,10,.86);border-radius:18px;text-align:center;padding:12px}
+#ov.hide{display:none}
+#ov h1{font-size:clamp(22px,5vw,46px);font-weight:900;font-style:italic;text-transform:uppercase;letter-spacing:.04em}
+#ov h1 span{color:var(--papaya)}
+#ov p{font-size:clamp(11px,1.8vw,15px);color:#bbb;max-width:560px;line-height:1.5}
+.btns{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+button{font:inherit;font-weight:800;font-style:italic;text-transform:uppercase;letter-spacing:.08em;padding:11px 22px;border:2px solid var(--papaya);background:var(--papaya);color:var(--black);border-radius:6px;cursor:pointer;transition:transform .1s}
+button.alt{background:transparent;color:var(--papaya)}
+button:hover{transform:translateY(-2px) skewX(-6deg)}
+.hint{font-size:12px;color:#888;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>Air</b> Hockey</div>
+  <div class="score"><span class="a" id="s1">0</span> : <span class="b" id="s2">0</span></div>
+</header>
+<div id="wrap">
+  <canvas id="c" width="1000" height="560"></canvas>
+  <div id="ov">
+    <h1 id="ttl">Air <span>Hockey</span></h1>
+    <p id="msg">First to 7 goals takes the win. Choose your mode.</p>
+    <div class="btns">
+      <button id="b1">1 Player vs CPU</button>
+      <button id="b2" class="alt">2 Players</button>
+    </div>
+    <p>1P: move the mouse / drag your finger (papaya mallet, left side).<br>2P: <b>W A S D</b> (papaya) vs <b>Arrow keys</b> (blue). <b>P</b> pause, <b>R</b> restart.</p>
+  </div>
+</div>
+<div class="hint">Hit the puck into the opposite goal. First to 7 wins.</div>
+
+<script>
+(()=>{
+const W=1000,H=560,GOALH=190,GY0=(H-GOALH)/2,GY1=(H+GOALH)/2,MR=36,PR=22,WIN=7;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const ov=document.getElementById('ov'),ttl=document.getElementById('ttl'),msg=document.getElementById('msg');
+const s1El=document.getElementById('s1'),s2El=document.getElementById('s2');
+const C={papaya:'#FF8000',blue:'#47C7FC',red:'#EB001B',yellow:'#F79E1B',white:'#f4f4f4'};
+let mode=1,state='menu',score=[0,0],pause=false,pauseT=0,mouse={x:150,y:H/2,on:false},trail=[],flash=0;
+const keys={};
+const p1={x:120,y:H/2,vx:0,vy:0},p2={x:W-120,y:H/2,vx:0,vy:0},puck={x:W/2,y:H/2,vx:0,vy:0};
+
+// --- sound ---
+let ac;function beep(f,d,t='square',v=.05){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.type=t;o.frequency.value=f;g.gain.value=v;g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+d);o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d);}catch(e){}}
+
+function resetPositions(loser){
+  p1.x=120;p1.y=H/2;p2.x=W-120;p2.y=H/2;p1.vx=p1.vy=p2.vx=p2.vy=0;
+  puck.x=loser===1?W*.3:loser===2?W*.7:W/2;puck.y=H/2;puck.vx=puck.vy=0;trail=[];
+}
+function start(m){mode=m;score=[0,0];upd();resetPositions(0);state='play';pause=false;ov.classList.add('hide');}
+function upd(){s1El.textContent=score[0];s2El.textContent=score[1];}
+document.getElementById('b1').onclick=()=>start(1);
+document.getElementById('b2').onclick=()=>start(2);
+
+// --- input ---
+function pos(e){const r=cv.getBoundingClientRect();mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height;mouse.on=true;}
+cv.addEventListener('pointermove',pos);cv.addEventListener('pointerdown',pos);
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();keys[k]=true;
+  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
+  if(k==='p'||k===' '){if(state==='play')pause=!pause;}
+  if(k==='r'&&state!=='menu')start(mode);
+});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+
+// --- movement ---
+function moveTo(m,tx,ty,maxS,dt,x0,x1){
+  const ox=m.x,oy=m.y;let dx=tx-m.x,dy=ty-m.y,d=Math.hypot(dx,dy),s=Math.min(d,maxS*dt);
+  if(d>0){m.x+=dx/d*s;m.y+=dy/d*s;}
+  m.x=Math.max(x0+MR,Math.min(x1-MR,m.x));m.y=Math.max(MR,Math.min(H-MR,m.y));
+  m.vx=(m.x-ox)/dt;m.vy=(m.y-oy)/dt;
+}
+function keyMove(m,u,d,l,r,x0,x1,dt){
+  const dx=(keys[r]?1:0)-(keys[l]?1:0),dy=(keys[d]?1:0)-(keys[u]?1:0);
+  moveTo(m,m.x+dx*1000,m.y+dy*1000,(dx||dy)?720:0,dt,x0,x1);
+  if(!dx&&!dy){m.vx=m.vy=0;}
+}
+function ai(dt){
+  const inMine=puck.x>W/2-10, speedTowardMe=puck.vx>0;
+  let tx,ty;
+  if(inMine&&puck.x<p2.x+MR*0.6&&Math.abs(puck.vx)<650){ // attack: go through the puck toward the opponent's goal
+    const ang=Math.atan2(H/2-puck.y,0-puck.x);
+    tx=puck.x-Math.cos(ang)*8;ty=puck.y-Math.sin(ang)*8;
+    // line up behind puck first
+    if(p2.x<puck.x+12) {tx=puck.x-Math.cos(ang)*8;ty=puck.y-Math.sin(ang)*8;}
+    else {tx=puck.x+MR+10;ty=puck.y+(puck.y<H/2?MR:-MR);}
+  } else { // defend
+    tx=W-95;ty=puck.y*0.7+H/2*0.3;
+    if(speedTowardMe&&puck.vx>1){const t=(p2.x-puck.x)/puck.vx;let yy=puck.y+puck.vy*t;
+      yy=Math.abs(((yy%(2*H))+2*H)%(2*H));if(yy>H)yy=2*H-yy;ty=yy*0.85+ty*0.15;}
+  }
+  moveTo(p2,tx,ty,inMine?560:430,dt,W/2,W);
+}
+
+// --- physics ---
+function collide(m){
+  const dx=puck.x-m.x,dy=puck.y-m.y,d=Math.hypot(dx,dy),min=MR+PR;
+  if(d<min&&d>0){
+    const nx=dx/d,ny=dy/d;puck.x=m.x+nx*min;puck.y=m.y+ny*min;
+    const vn=(puck.vx-m.vx)*nx+(puck.vy-m.vy)*ny;
+    if(vn<0){puck.vx-=(1.92)*vn*nx;puck.vy-=(1.92)*vn*ny;
+      const sp=Math.hypot(puck.vx,puck.vy);if(sp>1500){puck.vx*=1500/sp;puck.vy*=1500/sp;}
+      beep(220+Math.min(sp,1200)/4,.06);flash=1;}
+  }
+}
+function step(dt){
+  if(mode===1){
+    const tx=Math.min(mouse.x,W/2-6),ty=mouse.y;
+    if(mouse.on)moveTo(p1,tx,ty,2200,dt,0,W/2);
+    else keyMove(p1,'w','s','a','d',0,W/2,dt);
+    if(keys.w||keys.a||keys.s||keys.d)keyMove(p1,'w','s','a','d',0,W/2,dt);
+    ai(dt);
+  }else{
+    keyMove(p1,'w','s','a','d',0,W/2,dt);
+    keyMove(p2,'arrowup','arrowdown','arrowleft','arrowright',W/2,W,dt);
+  }
+  puck.x+=puck.vx*dt;puck.y+=puck.vy*dt;
+  const f=Math.pow(.72,dt);puck.vx*=f;puck.vy*=f;
+  collide(p1);collide(p2);
+  // walls
+  if(puck.y<PR){puck.y=PR;puck.vy=Math.abs(puck.vy)*.94;beep(140,.04,'triangle');}
+  if(puck.y>H-PR){puck.y=H-PR;puck.vy=-Math.abs(puck.vy)*.94;beep(140,.04,'triangle');}
+  const inGoal=puck.y>GY0+PR*.5&&puck.y<GY1-PR*.5;
+  if(!inGoal){
+    if(puck.x<PR){puck.x=PR;puck.vx=Math.abs(puck.vx)*.94;beep(140,.04,'triangle');}
+    if(puck.x>W-PR){puck.x=W-PR;puck.vx=-Math.abs(puck.vx)*.94;beep(140,.04,'triangle');}
+  }else{
+    if(puck.x<-PR)goal(2);
+    if(puck.x>W+PR)goal(1);
+  }
+}
+function goal(who){
+  score[who-1]++;upd();state='goal';pauseT=1.3;flash=2;
+  beep(520,.25,'sawtooth',.06);setTimeout(()=>beep(780,.35,'sawtooth',.06),160);
+  puck.vx=puck.vy=0;
+  if(score[who-1]>=WIN){
+    state='over';ttl.innerHTML=(who===1?'<span>Papaya</span>':'<span style="color:#47C7FC">Blue</span>')+' wins!';
+    msg.textContent=(mode===1?(who===1?'You beat the CPU – nice game!':'The CPU takes it this time. Ready for a rematch?'):'Final score '+score[0]+' : '+score[1]+'.');
+    ov.querySelector('.btns').innerHTML='<button id="r1">Play again</button>';
+    ov.classList.remove('hide');
+    document.getElementById('r1').onclick=()=>{location.reload();};
+  }
+}
+
+// --- drawing ---
+function mallet(m,col){
+  const g=ctx.createRadialGradient(m.x-8,m.y-8,4,m.x,m.y,MR);
+  g.addColorStop(0,'#fff');g.addColorStop(.18,col);g.addColorStop(1,'#000');
+  ctx.save();ctx.shadowColor=col;ctx.shadowBlur=22;
+  ctx.beginPath();ctx.arc(m.x,m.y,MR,0,7);ctx.fillStyle=g;ctx.fill();ctx.restore();
+  ctx.beginPath();ctx.arc(m.x,m.y,MR,0,7);ctx.lineWidth=4;ctx.strokeStyle=col;ctx.stroke();
+  ctx.beginPath();ctx.arc(m.x,m.y,MR*.45,0,7);ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.65)';ctx.stroke();
+}
+function draw(){
+  // table
+  ctx.fillStyle='#121216';ctx.fillRect(0,0,W,H);
+  // carbon-weave texture
+  ctx.fillStyle='rgba(255,255,255,.025)';
+  for(let y=0;y<H;y+=8)for(let x=(y/8%2)*8;x<W;x+=16)ctx.fillRect(x,y,8,4);
+  // papaya speed stripes
+  ctx.save();ctx.globalAlpha=.07;ctx.fillStyle=C.papaya;
+  for(let i=0;i<6;i++){ctx.beginPath();ctx.moveTo(i*180-100,H);ctx.lineTo(i*180-20,0);ctx.lineTo(i*180+10,0);ctx.lineTo(i*180-70,H);ctx.fill();}
+  ctx.restore();
+  // big faint scores
+  ctx.font='italic 900 200px "Segoe UI",Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillStyle='rgba(255,128,0,.08)';ctx.fillText(score[0],W*.25,H/2);
+  ctx.fillStyle='rgba(71,199,252,.08)';ctx.fillText(score[1],W*.75,H/2);
+  // center line + center circle
+  ctx.strokeStyle=C.papaya;ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(W/2,0);ctx.lineTo(W/2,H);ctx.stroke();
+  ctx.lineWidth=5;ctx.beginPath();ctx.arc(W/2,H/2,70,0,7);ctx.stroke();
+  ctx.fillStyle=C.papaya;ctx.beginPath();ctx.arc(W/2,H/2,7,0,7);ctx.fill();
+  // goal creases
+  ctx.lineWidth=4;ctx.strokeStyle=C.papaya;
+  ctx.beginPath();ctx.arc(0,H/2,GOALH/2+30,-Math.PI/2,Math.PI/2);ctx.stroke();
+  ctx.strokeStyle=C.blue;ctx.beginPath();ctx.arc(W,H/2,GOALH/2+30,Math.PI/2,Math.PI*1.5);ctx.stroke();
+  // goals
+  const gl=ctx.createLinearGradient(0,0,26,0);gl.addColorStop(0,C.papaya);gl.addColorStop(1,'rgba(255,128,0,0)');
+  ctx.fillStyle=gl;ctx.fillRect(0,GY0,26,GOALH);
+  const gr=ctx.createLinearGradient(W,0,W-26,0);gr.addColorStop(0,C.blue);gr.addColorStop(1,'rgba(71,199,252,0)');
+  ctx.fillStyle=gr;ctx.fillRect(W-26,GY0,26,GOALH);
+  // puck trail
+  trail.push({x:puck.x,y:puck.y});if(trail.length>14)trail.shift();
+  trail.forEach((t,i)=>{ctx.beginPath();ctx.arc(t.x,t.y,PR*(i/trail.length),0,7);ctx.fillStyle=`rgba(247,158,27,${i/trail.length*.35})`;ctx.fill();});
+  // puck
+  ctx.save();ctx.shadowColor=flash>0?C.yellow:'#fff';ctx.shadowBlur=flash>0?28:12;
+  ctx.beginPath();ctx.arc(puck.x,puck.y,PR,0,7);ctx.fillStyle='#fafafa';ctx.fill();ctx.restore();
+  ctx.beginPath();ctx.arc(puck.x,puck.y,PR*.6,0,7);ctx.fillStyle='#111';ctx.fill();
+  ctx.beginPath();ctx.arc(puck.x,puck.y,PR*.6,0,7);ctx.lineWidth=2.5;ctx.strokeStyle=C.papaya;ctx.stroke();
+  mallet(p1,C.papaya);mallet(p2,C.blue);
+  if(flash>0)flash-=.05;
+  if(pause||state==='goal'){
+    ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillRect(0,0,W,H);
+    ctx.font='italic 900 64px "Segoe UI",Arial';ctx.fillStyle=C.papaya;
+    ctx.fillText(pause?'PAUSED':'GOAL!',W/2,H/2);
+  }
+}
+
+// --- loop ---
+let last=performance.now();
+function loop(now){
+  let dt=Math.min((now-last)/1000,.05);last=now;
+  if(state==='play'&&!pause){const n=4;for(let i=0;i<n;i++)step(dt/n);}
+  else if(state==='goal'){pauseT-=dt;if(pauseT<=0){resetPositions(puck.x<W/2?1:2);state='play';}}
+  draw();requestAnimationFrame(loop);
+}
+resetPositions(0);requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
